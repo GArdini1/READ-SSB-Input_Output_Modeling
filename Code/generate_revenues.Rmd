@@ -1,7 +1,7 @@
 ---
-title: "Redfish_Exemption_Review_2026"
+title: "IO_Revenues"
 output: html_document
-date: "2026-04-08"
+date: "2026-10-02"
 ---
 
 ```{r setup, include=FALSE}
@@ -9,114 +9,107 @@ knitr::opts_chunk$set(echo = TRUE)
 ```
 
 ```{r packages, include=FALSE}
-library(DBI)
-library(ROracle)
 library(dplyr)
-library(rstudioapi)
-library(ggpubr)
-library(data.table)
+library(fredr)
 library(lubridate)
-library(magrittr)
-library(Rcpp)
-library(rmarkdown)
-library(zoo)
-library(gtools)
-library(Quandl)
-library(reshape2)
-library(kableExtra)
-library(bookdown)
-library(RSQLite)
-library(rlang)
+library(ROracle)
 library(tidyr)
-library(data.table)
-library(RColorBrewer)
-library(sandwich)
-library(MASS)
-library(zoo)
-library(sqldf)
-library(lubridate)
-library(ggplot2)
-library(ggthemes)
-library(scales)
+library(usethis)
 ```
 
-```{r data extraction, echo=FALSE, message=FALSE, eval=FALSE}
+```{r revenue_proportions, echo=FALSE, message=FALSE, eval=FALSE}
 
-#Dataset starts in FY2021, as universal redfish exemption was implemented through FW61
-
-uid<- "gardini"
-psswd<- "777Finland$$$"
+#Generate total revenue by FMP (use instead of species group) and fleet (combination of Gear Group and LEN) for desired year
+#Query Oracle revenue data
+uid <- rstudioapi::showPrompt(title="Username", message="Please enter your Oracle username", default="")
+psswd <- rstudioapi::showPrompt(title="Username", message="Please enter your Oracle password", default="")
 
 connect_alias <- "NEFSC_pw_oraprod"
 drv <- dbDriver("Oracle")
 con.nefscdb1 <- dbConnect(drv, username = uid, password = psswd, dbname = connect_alias)
 
-#COMMERCIAL
-cams_land<-paste0("select a.area, a.camsid, a.date_trip as trip_date, a.dlrid, a.dlr_cflic, a.dlr_docn, a.dlr_rptid, a.dlr_stid, a.docid, a.itis_group1, a.itis_tsn, a.livlb,
-a.lndlb as landed, a.mesh_cat, a.month, a.negear, a.permit, a.port as trip_port, 
-a.rec, a.sectid, a.state as trip_state, a.subtrip, a.value as dollar_ssb, a.year,
-b.fmp, b.itis_name,
-c.negear_name, c.secgear_mapped,
-d.port_name as trip_port_name,
-e.hail_port as hport, e.hail_st as hpst, e.ves_crew as crew, e.ves_gtons as gtons, e.ves_hp as vhp, e.ves_len as len 
-              from cams_garfo.cams_land a, cams_garfo.cfg_itis b, cams_garfo.cfg_negear c, cams_garfo.cfg_port d, cams_garfo.match_vpsvessel e 
-              where a.year>=2021
-              and a.rec=0
-              and a.itis_tsn=b.itis_tsn
-              and a.negear=c.negear
-              and a.port=d.port
-              and a.camsid=e.camsid
-              order by camsid")
+cams_land_subtrip<-paste0("select a.camsid, a.hullid as hullnum, a.itis_tsn, a.lndlb, a.month, a.negear, a.status, a.subtrip, a.year, a.value, b.ves_len, b.vtr_crew, c.fmp, c.itis_name
+  from cams_garfo.cams_land a, cams_garfo.cams_subtrip b, cams_garfo.cfg_itis c 
+  where a.year in (2026)
+  and a.rec=0
+  and a.camsid=b.camsid
+  and a.subtrip=b.subtrip
+  and a.itis_tsn=c.itis_tsn")
 
-
-cams_mri<-paste0("select distinct(a.camsid), a.mqrs_fishery, a.mqrs_mri as mri 
-              from cams_garfo.match_mqrs_mri a, cams_garfo.cams_land b 
-              where a.mqrs_fishery in ('MULTISPECIES')
-              and b.year>=2021
-              and a.camsid=b.camsid
-              order by camsid")
-
-cams_fishery<-paste0("select distinct(a.camsid), a.fishery_group, a.groundfish  
-              from cams_garfo.cams_fishery_group a, cams_garfo.cams_land b
-              where fishery_group in ('GROUND', 'GROUND_ASSUMED')
-              and b.year>=2021
-              and a.camsid=b.camsid
-              order by camsid")
-
-cams_subtrip<-paste0("select a.camsid, a.subtrip, a.da, a.df, a.em, a.gf, a.record_land, a.record_sail, a.redfish_exemption, a.trip_duration, a.vtr_crew, a.xlrg_gillnet_exemption 
-              from cams_garfo.cams_subtrip a
-              where trunc(record_sail) >= '01-MAY-21'")
-
-db1 <- dbSendQuery(con.nefscdb1,cams_land)
+db1 <- dbSendQuery(con.nefscdb1, cams_land_subtrip)
 f1  <- fetch(db1)
 
-db2 <- dbSendQuery(con.nefscdb1,cams_mri)
-f2  <- fetch(db2)
+f1$LNDLB[is.na(f1$LNDLB)] <- 0 #Set NAs as zero
+f1$VALUE[is.na(f1$VALUE)] <- 0 #Set NAs as zero
+f1$VTR_CREW[is.na(f1$VTR_CREW)] <- 0 #Set NAs as zero
 
-db3 <- dbSendQuery(con.nefscdb1,cams_fishery)
-f3  <- fetch(db3)
+f1$NEGEAR <- as.numeric(f1$NEGEAR) #Need to convert to merge with gear key
 
-db4 <- dbSendQuery(con.nefscdb1,cams_subtrip)
-f4  <- fetch(db4)
 
-#Merge f1-f4 by camsid
-comm_1<-merge(f1, f2, by= c("CAMSID"))
-comm_2<-merge(comm_1, f3, by= c("CAMSID"))
+#Merge in gearkey. When running final 2026 sampling frame, make sure to copy the final gear_key here.
+gear_key<-read.csv(file="W:/READ-SSB-Input_Output_Modeling/Code/2026_gear_key.csv")
+gear_key_final <- subset(gear_key, select = c(NEGEAR, GEARGROUPFOR2026SURVEY))
+gear_key_final <- gear_key_final %>% rename(GEAR_GROUP = GEARGROUPFOR2026SURVEY)
 
-comm_3<-left_join(comm_2, f4, by = c("CAMSID", "SUBTRIP"))
-#f4_a <- f4 %>% distinct(CAMSID, .keep_all = TRUE)
-#comm_3<-merge(comm_2, f4_a, by= c("CAMSID"))
+f2<-left_join(f1, gear_key_final, by=c('NEGEAR'))
 
-comm_3$MULT_YEAR=ifelse(comm_3$MONTH > 4, comm_3$YEAR, (comm_3$YEAR-1))
-comm_3a<-subset(comm_3, comm_3$MULT_YEAR %in% c(2021, 2022, 2023, 2024, 2025))
-comm_3b<- comm_3a %>% filter(comm_3a$RECORD_SAIL>"2021-07-28")
 
-comm_3b$FISHERY_COMPONENT = ifelse(comm_3b$SECTID==2, 'Common Pool', 'Sector')
+#Define fleets
+f3<-f2 %>% mutate(FLEET = 
+  case_when(GEAR_GROUP %in% c('Dredge_Hydraulic') ~ 'Dredge_Hydraulic',
+    GEAR_GROUP %in% c('Dredge_Scallop') & VES_LEN<=70 ~ 'Dredge_Scallop_Small',
+    GEAR_GROUP %in% c('Dredge_Scallop') & VES_LEN>70 ~ 'Dredge_Scallop_Large',
+      GEAR_GROUP %in% c('Gillnet') & VES_LEN<=40 ~ 'Gillnet_Small',
+      GEAR_GROUP %in% c('Gillnet') & VES_LEN>40 ~ 'Gillnet_Large',
+        GEAR_GROUP %in% c('Handgear') ~ 'Handgear',
+          GEAR_GROUP %in% c('Longline') ~ 'Longline',
+            GEAR_GROUP %in% c('Pot/Trap') & VES_LEN<=40 ~ 'Pot/Trap_Small',
+            GEAR_GROUP %in% c('Pot/Trap') & VES_LEN>40 ~ 'Pot/Trap_Large',
+              GEAR_GROUP %in% c('Seine') ~ 'Seine',
+                GEAR_GROUP %in% c('Trawl') & VES_LEN<=60 ~ 'Trawl_Small',
+                GEAR_GROUP %in% c('Trawl') & VES_LEN>60 ~ 'Trawl_Large',
+                  TRUE ~ 'OTHER'))
 
-comm_3b$DAYS_ABSENT <- difftime(comm_3b$RECORD_LAND, comm_3b$RECORD_SAIL, units = "days")
-comm_3b$TRIP_LENGTH <- as.numeric(comm_3b$DAYS_ABSENT)
 
-sector_all<-subset(comm_3b, comm_3b$FISHERY_COMPONENT %in% c('Sector'))
+#Aggregate value by fleet and FMP
+fmp_fleet_totals<- f3 %>% group_by(YEAR, FMP, FLEET)%>% summarize(VALUE=sum(VALUE)) 
 
-write.csv(sector_all,file="Z:/R/Redfish_Exemption_Review/allgf_obs_2021_2025.csv") 
+
+#Use total revenue to calculate proportions (distribution of FMP revenue by fleet)
+fmp_fleet_proportions <- fmp_fleet_totals %>%
+  group_by(FMP) %>%
+  mutate(VALUE_PROPORTION = VALUE / sum(VALUE))
+
+fmp_fleet_proportions$VALUE_PROPORTION<-round(fmp_fleet_proportions$VALUE_PROPORTION, digits=3)
+
+write.csv(fmp_fleet_proportions,file="W:/READ-SSB-Input_Output_Modeling/Code/fmp_fleet_proportions.csv", row.names = FALSE) 
+```
+
+```{r employment_estimates, echo=FALSE, message=FALSE, eval=FALSE}
+
+#Sum total number of crew by vessel/fleet (a vessel can belong to multiple fleets if it switches gears)
+average_trip_crew<- f3 %>% group_by(YEAR, HULLNUM, CAMSID, FLEET)%>% summarize(TRIP_CREW=mean(VTR_CREW), VALUE=sum(VALUE))
+
+total_vessel<- average_trip_crew %>% group_by(YEAR, HULLNUM, FLEET)%>% summarize(VESSEL_CREW=sum(TRIP_CREW), VESSEL_TRIPS=n_distinct(CAMSID), VALUE=sum(VALUE))
+
+
+#Divide total crew by total trips to calculate average crew size
+total_vessel$AVG_CREW<-total_vessel$VESSEL_CREW / total_vessel$VESSEL_TRIPS
+
+
+#Calculate Value/Labor ratio by fleet as sum revenue divided by the sum of Avg. Crew Size
+fleet_value_labor<- total_vessel %>% group_by(YEAR, FLEET)%>% summarize(VALUE=sum(VALUE), TOTAL_CREW=sum(AVG_CREW))
+
+fleet_value_labor$VL_RATIO<-fleet_value_labor$VALUE / fleet_value_labor$TOTAL_CREW
+fleet_value_labor$VL_RATIO<-round(fleet_value_labor$VL_RATIO, digits=0)
+
+write.csv(fleet_value_labor,file="W:/READ-SSB-Input_Output_Modeling/Code/fleet_value_labor.csv", row.names = FALSE) 
+```
+
+```{r dealers_exchanges, echo=FALSE, message=FALSE, eval=FALSE}
+
+#For above two sections, compare results using crew from cams_garfo.match_vpsvessel
+
+#Nothing needed here for now. Revisit once I have the Input-Output Model running
+
 ```

@@ -1,7 +1,7 @@
 ---
 title: "IO_Expenditures"
 output: html_document
-date: "2026-05-04"
+date: "2026-10-02"
 ---
 
 ```{r setup, include=FALSE}
@@ -9,43 +9,19 @@ knitr::opts_chunk$set(echo = TRUE)
 ```
 
 ```{r packages, include=FALSE}
-library(DBI)
-library(ROracle)
 library(dplyr)
-library(rstudioapi)
-library(ggpubr)
-library(data.table)
+library(fredr)
 library(lubridate)
-library(magrittr)
-library(Rcpp)
-library(rmarkdown)
-library(zoo)
-library(gtools)
-library(Quandl)
-library(reshape2)
-library(kableExtra)
-library(bookdown)
-library(RSQLite)
-library(rlang)
+library(ROracle)
 library(tidyr)
-library(data.table)
-library(RColorBrewer)
-library(sandwich)
-library(MASS)
-library(zoo)
-library(sqldf)
-library(lubridate)
-library(ggplot2)
-library(ggthemes)
-library(scales)
+library(usethis)
 ```
 
-```{r data extraction, echo=FALSE, message=FALSE, eval=FALSE}
+```{r costs, echo=FALSE, message=FALSE, eval=FALSE}
 
-#Dataset starts in FY2021, as universal redfish exemption was implemented through FW61
-
-uid<- "gardini"
-psswd<- "888Greece$$$"
+#Query Oracle cost data
+uid <- rstudioapi::showPrompt(title="Username", message="Please enter your Oracle username", default="")
+psswd <- rstudioapi::showPrompt(title="Username", message="Please enter your Oracle password", default="")
 
 connect_alias <- "NEFSC_pw_oraprod"
 drv <- dbDriver("Oracle")
@@ -53,23 +29,9 @@ con.nefscdb1 <- dbConnect(drv, username = uid, password = psswd, dbname = connec
 
 common_vars<-paste0("select * from SSB_COST_SURVEY.VCS_COMMON_VARIABLES_MV order by hullnum, survey_year")
 
-cross_links<-paste0("select ap_num, hullnum, survey_year from SSB_COST_SURVEY.VCS_CROSS_DB_LINKS order by hullnum, survey_year")
+cross_links<-paste0("select * from SSB_COST_SURVEY.VCS_CROSS_DB_LINKS order by hullnum, survey_year")
 
 permit_vps_vessel<-paste0("select hull_id as HULLNUM, ap_num, hpst, len from NEFSC_GARFO.PERMIT_VPS_VESSEL")
-
-#COMMERCIAL
-cams_land<-paste0("select hullid as hullnum, itis_tsn, month, negear, status, year as survey_year, sum(lndlb) as lndlb, sum(value) as value 
-              from cams_garfo.cams_land  
-              where year in (2011, 2012, 2015, 2022)
-              and rec=0
-              group by year, month, hullid, negear, itis_tsn, status")
-
-cams_vtr_orphans<-paste0("select hullid as hullnum, itis_tsn, month, negear, status, year as survey_year, sum(lndlb) as lndlb, sum(value) as value 
-              from cams_garfo.cams_vtr_orphans  
-              where year in (2011, 2012, 2015, 2022)
-              and rec=0
-              group by year, month, hullid, negear, itis_tsn, status")
-
 
 db1 <- dbSendQuery(con.nefscdb1,common_vars)
 f1  <- fetch(db1)
@@ -80,38 +42,200 @@ f2  <- fetch(db2)
 db3 <- dbSendQuery(con.nefscdb1,permit_vps_vessel)
 f3  <- fetch(db3)
 
-db4 <- dbSendQuery(con.nefscdb1,cams_land)
-f4  <- fetch(db4)
 
-db5 <- dbSendQuery(con.nefscdb1,cams_vtr_orphans)
-f5  <- fetch(db5)
+#Merge VCS_COMMON_VARIABLES_MV (common_vars) and VCS_CROSS_DB_LINKS (cross_links)
+cost_1<-merge(f2, f1, by= c("HULLNUM", "SURVEY_YEAR"))
 
-#Merge common_vars and cross_links
-cost_1<-merge(f1, f2, by= c("HULLNUM", "SURVEY_YEAR"))
 
-common_vars_permit<-merge(cost_1, f3, by = c("HULLNUM", "AP_NUM"))
+#Merge dataset from previous step to PERMIT_VPS_VESSEL
+common_vars_permit<-merge(f3, cost_1, by = c("HULLNUM", "AP_NUM"))
 
+
+#Drop any observation that has any 1 survey section skipped
 common_vars_permit_2<-subset(common_vars_permit, !is.na(common_vars_permit$RMUI_COST)) #Filter non-response to RMUI
 
 common_vars_permit_3<-subset(common_vars_permit_2, !is.na(common_vars_permit_2$MOORING_FEES) | !is.na(common_vars_permit_2$PERMIT_FEES) | !is.na(common_vars_permit_2$VES_INSURANCE_COST)) #Filter non-response to Vessel Costs
 
-common_vars_permit_4<-subset(common_vars_permit_3, !is.na(common_vars_permit_3$FUEL_COST) | !is.na(common_vars_permit_3$BAIT_COST) | !is.na(common_vars_permit_3$FOOD_COST) | !is.na(common_vars_permit_3$ICE_COST) | !is.na(common_vars_permit_3$CATCH_HANDLING_COST)) #Filter non-response to Operating Costs
+common_vars_permit_4<-subset(common_vars_permit_3, !is.na(common_vars_permit_3$FUEL_COST) | !is.na(common_vars_permit_3$BAIT_COST) | !is.na(common_vars_permit_3$FOOD_COST) | !is.na(common_vars_permit_3$ICE_COST) | !is.na(common_vars_permit_3$CATCH_HANDLING_COST)) #Filter non-response to Operating Costs (drops all 2015 responses)
 
 common_vars_permit_5<-subset(common_vars_permit_4, !is.na(common_vars_permit_4$CREW_PYMTS) | !is.na(common_vars_permit_4$CAPTAIN_PYMTS) | !is.na(common_vars_permit_4$CREW_BENEFITS_VAL)) #Filter non-response to Crew Payments
 
 common_vars_permit_6<-subset(common_vars_permit_5, !is.na(common_vars_permit_5$VEHICLE_USAGE_COST) | !is.na(common_vars_permit_5$BUSINESS_TRAVEL_COST) | !is.na(common_vars_permit_5$ASSOCIATION_FEES) | !is.na(common_vars_permit_5$PROFESSIONAL_FEES) | !is.na(common_vars_permit_5$NONCREW_LABOR_COST) | !is.na(common_vars_permit_5$ADVERTISING_COST) | !is.na(common_vars_permit_5$COMMUNICATION_COST) | !is.na(common_vars_permit_5$OFFICE_EXP)) #Filter non-response to Overhead
+```
 
-#Revenue
-revenue_1<-rbind(f4, f5)
+```{r revenue, echo=FALSE, message=FALSE, eval=FALSE}
 
-#Merge in gearkey. This will likely be the same spreadsheet used for the survey sampling frame but double-check
+#Query Oracle revenue data
+uid <- rstudioapi::showPrompt(title="Username", message="Please enter your Oracle username", default="")
+psswd <- rstudioapi::showPrompt(title="Username", message="Please enter your Oracle password", default="")
+
+connect_alias <- "NEFSC_pw_oraprod"
+drv <- dbDriver("Oracle")
+con.nefscdb1 <- dbConnect(drv, username = uid, password = psswd, dbname = connect_alias)
+
+#Leave out 2015 from cams_land query as operating costs were not broken out for that survey
+cams_land<-paste0("select a.camsid, a.hullid as hullnum, a.itis_tsn, a.lndlb, a.month, a.negear, a.status, a.year, a.value, b.fmp, b.itis_name
+  from cams_garfo.cams_land a, cams_garfo.cfg_itis b 
+  where a.year in (2011, 2012, 2022) 
+  and a.rec=0
+  and a.itis_tsn=b.itis_tsn")
+
+cfders_avg_price_tst<-paste0("select average_price, month_in_year, valid_itis, year from nefsc_garfo.cfdrs_avg_price_tst")
+
+db4 <- dbSendQuery(con.nefscdb1,cams_land)
+f4  <- fetch(db4)
+
+db5 <- dbSendQuery(con.nefscdb1,cfders_avg_price_tst)
+f5  <- fetch(db5)
+
+f4$LNDLB[is.na(f4$LNDLB)] <- 0 #Set NAs as zero
+f4$VALUE[is.na(f4$VALUE)] <- 0 #Set NAs as zero
+
+f4$SURVEY_YEAR<-f4$YEAR
+
 
 #Impute prices. Use the monthly prices by species sent by GARFO staff.
+cfders_avg_price_tst_1<-f5
+cfders_avg_price_tst_1$MONTH <- as.numeric(cfders_avg_price_tst_1$MONTH_IN_YEAR)
+cfders_avg_price_tst_1$ITIS_TSN<-cfders_avg_price_tst_1$VALID_ITIS
 
-#Bring in deflator. Try using API key.
+revenue_1<-left_join(f4, cfders_avg_price_tst_1, by=c("YEAR", "MONTH", "ITIS_TSN"))
+revenue_1$AVERAGE_PRICE[is.na(revenue_1$AVERAGE_PRICE)] <- 0 #Set NAs as zero
+
+revenue_1<-revenue_1 %>% mutate(IMPUTE = case_when(LNDLB>0 & VALUE==0 & !(STATUS %in% c('VTR_DISCARD', 'VTR_NO_CATCH', 'VTR_NOT_SOLD')) ~ 1, TRUE ~ 0)) #Only impute when the three conditions are met.
+revenue_1<-revenue_1 %>% mutate(VALUE_FINAL = case_when(IMPUTE==1 ~ AVERAGE_PRICE*LNDLB, IMPUTE==0 ~ VALUE))
+
+
+#Convert to real dollars
+usethis::edit_r_environ()
+
+deflators <- fredr(
+  series_id = "GDPDEF",
+  observation_start = as.Date("2010-01-01"),
+  observation_end = as.Date("2026-06-30"),
+  realtime_start =NULL,
+  realtime_end =NULL,
+  frequency = "q")
+         
+##Assign Year
+deflators_2 <- deflators %>%
+  mutate(YEAR = year(date)) %>%       
+  group_by(YEAR) %>%
+  summarise(Average_Value = mean(value, na.rm = TRUE)) #Average quarterly values by year
+
+assign("base_year_index",deflators_2[deflators_2$YEAR == "2022","Average_Value"]) #ADJUST YEAR AS NECESSARY
+base_year_index <- as.numeric(base_year_index)     
+
+bls_yr <- deflators_2 %>% mutate(DOL_BASE_YEAR = Average_Value/(base_year_index))
+bls_yr<-subset(bls_yr, select = c('YEAR', 'DOL_BASE_YEAR'))
+
+revenue_2<-merge(revenue_1,bls_yr, by = "YEAR")
+revenue_2$VALUE_REAL<- revenue_2$VALUE_FINAL/revenue_2$DOL_BASE_YEAR
+
+revenue_2$NEGEAR <- as.numeric(revenue_2$NEGEAR) #Need to convert to merge with gear key
+
+
+#Merge in gearkey. When running final 2026 sampling frame, make sure to copy the final gear_key here.
+gear_key<-read.csv(file="W:/READ-SSB-Input_Output_Modeling/Code/2026_gear_key.csv")
+gear_key_final <- subset(gear_key, select = c(NEGEAR, GEARGROUPFOR2026SURVEY))
+gear_key_final <- gear_key_final %>% rename(GEAR_GROUP = GEARGROUPFOR2026SURVEY)
+
+revenue_3<-left_join(revenue_2, gear_key_final, by=c('NEGEAR'))
+
 
 #Define primary gear
+primary_gear_1<-revenue_3 %>% group_by(HULLNUM, SURVEY_YEAR, GEAR_GROUP) %>% summarize(VALUE_GEAR_GROUP_NOMINAL=sum(VALUE_FINAL), VALUE_GEAR_GROUP_REAL=sum(VALUE_REAL))
+primary_gear_2<-primary_gear_1 %>% arrange(HULLNUM, SURVEY_YEAR, VALUE_GEAR_GROUP_NOMINAL) #Sort to have the highest value gear last
+primary_gear_3<-primary_gear_2 %>% group_by(HULLNUM, SURVEY_YEAR,) %>% slice_tail(n=1) %>% ungroup() #Retain highest value gear
+primary_gear_final<-subset(primary_gear_3, select = c('HULLNUM', 'SURVEY_YEAR', 'GEAR_GROUP'))
+primary_gear_final <- primary_gear_final %>% rename(PRIMARY_GEAR = GEAR_GROUP)
+
+
+#Sum revenue by vessel and drop any observation that has no commercial revenue
+revenue_final<- revenue_3 %>% group_by(HULLNUM, SURVEY_YEAR, DOL_BASE_YEAR)%>% summarize(VALUE_NO_IMPUTE=sum(VALUE), VALUE_NOMINAL=sum(VALUE_FINAL), VALUE_REAL=sum(VALUE_REAL)) 
+
+vessel_costs_revenue<-left_join(common_vars_permit_6, revenue_final, by=c('HULLNUM', 'SURVEY_YEAR'))
+vessel_costs_revenue_final<-subset(vessel_costs_revenue, vessel_costs_revenue$VALUE_NOMINAL>0)
+
+vessel_costs_revenue_final$VALUE_NOMINAL<-round(vessel_costs_revenue_final$VALUE_NOMINAL)
+vessel_costs_revenue_final$VALUE_REAL<-round(vessel_costs_revenue_final$VALUE_REAL)
+
 
 #Define fleets
+vessel_costs_revenue_gear<-merge(primary_gear_final, vessel_costs_revenue_final, by=c('HULLNUM', 'SURVEY_YEAR'))
 
+vessel_costs_revenue_gear<-vessel_costs_revenue_gear %>% mutate(FLEET = 
+  case_when(PRIMARY_GEAR %in% c('Dredge_Hydraulic') ~ 'Dredge_Hydraulic',
+    PRIMARY_GEAR %in% c('Dredge_Scallop') & LEN<=70 ~ 'Dredge_Scallop_Small',
+    PRIMARY_GEAR %in% c('Dredge_Scallop') & LEN>70 ~ 'Dredge_Scallop_Large',
+      PRIMARY_GEAR %in% c('Gillnet') & LEN<=40 ~ 'Gillnet_Small',
+      PRIMARY_GEAR %in% c('Gillnet') & LEN>40 ~ 'Gillnet_Large',
+        PRIMARY_GEAR %in% c('Handgear') ~ 'Handgear',
+          PRIMARY_GEAR %in% c('Longline') ~ 'Longline',
+            PRIMARY_GEAR %in% c('Pot/Trap') & LEN<=40 ~ 'Pot/Trap_Small',
+            PRIMARY_GEAR %in% c('Pot/Trap') & LEN>40 ~ 'Pot/Trap_Large',
+              PRIMARY_GEAR %in% c('Seine') ~ 'Seine',
+                PRIMARY_GEAR %in% c('Trawl') & LEN<=60 ~ 'Trawl_Small',
+                PRIMARY_GEAR %in% c('Trawl') & LEN>60 ~ 'Trawl_Large',
+                  TRUE ~ 'OTHER'))
+
+freq_table <- table(vessel_costs_revenue_gear$FLEET)
+print(freq_table)
+
+freq_table2 <- table(vessel_costs_revenue_gear$PRIMARY_GEAR)
+print(freq_table2)
+
+write.csv(vessel_costs_revenue_gear,file="W:/READ-SSB-Input_Output_Modeling/Data/defined_fleets.csv", row.names = FALSE) 
+```
+
+```{r apportion costs, echo=FALSE, message=FALSE, eval=FALSE}
+
+defined_fleets<-read.csv(file="W:/READ-SSB-Input_Output_Modeling/Data/defined_fleets.csv") #This dataset is equivalent to the SAS dataset W:/SAS/Expenditures/designate_fleets.sas
+
+#The previous chunks followed the proess of the SAS code "construct_dataset". This chunk follows the code "build_fleets_summarize_results.
+defined_fleets[is.na(defined_fleets)] <- 0 #Treat all NAs as 0s
+
+defined_fleets <- defined_fleets %>% mutate(CREWPAY = TOTAL_CREW_CAPT_PYMTS + CREW_BENEFITS_VAL)
+
+defined_fleets_real_dol <- defined_fleets %>% mutate(across(c(RMUI_COST, MOORING_FEES, OFFICE_EXP, PERMIT_FEES, VEHICLE_USAGE_COST, BUSINESS_TRAVEL_COST, ASSOCIATION_FEES, PROFESSIONAL_FEES, VES_INSURANCE_COST, QUOTA_MONITORING_COST, NONCREW_LABOR_COST, FUEL_COST, FOOD_COST, ICE_COST, BAIT_COST, COMMUNICATION_COST, CREW_SPLY_CST, CATCH_HANDLING_COST, CREWPAY, ), ~ . / DOL_BASE_YEAR)) #Divides all costs by deflator to convert to real dollars
+
+defined_fleets_real_dol_a <- defined_fleets_real_dol %>%
+  mutate(across(where(is.numeric), round, digits = 0))
+
+##NEED TO ADD # OF CREW
+fleets_io_costs<-subset(defined_fleets_real_dol_a, select = c(HULLNUM, SURVEY_YEAR, GEAR_TYPE, LEN, HPST, FLEET, RMUI_COST, MOORING_FEES, OFFICE_EXP, PERMIT_FEES, VEHICLE_USAGE_COST, BUSINESS_TRAVEL_COST, ASSOCIATION_FEES, PROFESSIONAL_FEES, VES_INSURANCE_COST, QUOTA_MONITORING_COST, NONCREW_LABOR_COST, FUEL_COST, FOOD_COST, ICE_COST, BAIT_COST, COMMUNICATION_COST, CREW_SPLY_COST, CATCH_HANDLING_COST, CREWPAY, VALUE_REAL))
+
+fleets_io_costs <- fleets_io_costs %>% mutate(TOTAL_EXPENSE = RMUI_COST + MOORING_FEES + OFFICE_EXP + PERMIT_FEES + VEHICLE_USAGE_COST + BUSINESS_TRAVEL_COST + ASSOCIATION_FEES + PROFESSIONAL_FEES + VES_INSURANCE_COST + QUOTA_MONITORING_COST + NONCREW_LABOR_COST + FUEL_COST + FOOD_COST + ICE_COST + BAIT_COST + COMMUNICATION_COST + CREW_SPLY_COST + CATCH_HANDLING_COST + CREWPAY)
+
+fleets_io_costs <- fleets_io_costs %>% mutate(PROPRIETARY_INCOME = VALUE_REAL - TOTAL_EXPENSE) 
+
+
+#Sum by fleet and calculate proportions
+fleet_costs<-fleets_io_costs %>% group_by(FLEET) %>% summarize(RMUI_COST =sum(RMUI_COST),
+MOORING_FEES =sum(MOORING_FEES),
+OFFICE_EXP =sum(OFFICE_EXP),
+PERMIT_FEES =sum(PERMIT_FEES),
+VEHICLE_USAGE_COST =sum(VEHICLE_USAGE_COST),
+BUSINESS_TRAVEL_COST =sum(BUSINESS_TRAVEL_COST),
+ASSOCIATION_FEES =sum(ASSOCIATION_FEES),
+PROFESSIONAL_FEES =sum(PROFESSIONAL_FEES),
+VES_INSURANCE_COST =sum(VES_INSURANCE_COST),
+QUOTA_MONITORING_COST =sum(QUOTA_MONITORING_COST),
+NONCREW_LABOR_COST =sum(NONCREW_LABOR_COST),
+FUEL_COST =sum(FUEL_COST),
+FOOD_COST =sum(FOOD_COST),
+ICE_COST =sum(ICE_COST),
+BAIT_COST =sum(BAIT_COST),
+COMMUNICATION_COST =sum(COMMUNICATION_COST),
+CREW_SPLY_COST =sum(CREW_SPLY_COST),
+CATCH_HANDLING_COST =sum(CATCH_HANDLING_COST),
+CREWPAY =sum(CREWPAY),
+TOTAL_EXPENSE =sum(TOTAL_EXPENSE),
+VALUE_REAL =sum(VALUE_REAL),
+PROPRIETARY_INCOME =sum(PROPRIETARY_INCOME))
+
+fleet_io_cost_proportions <- fleet_costs %>% mutate(across(c(RMUI_COST, MOORING_FEES, OFFICE_EXP, PERMIT_FEES, VEHICLE_USAGE_COST, BUSINESS_TRAVEL_COST, ASSOCIATION_FEES, PROFESSIONAL_FEES, VES_INSURANCE_COST, QUOTA_MONITORING_COST, NONCREW_LABOR_COST, FUEL_COST, FOOD_COST, ICE_COST, BAIT_COST, COMMUNICATION_COST, CREW_SPLY_CST, CATCH_HANDLING_COST, CREWPAY, PROPRIETARY_INCOME, ), ~ . / VALUE_REAL)) #Divides all costs by total value to calculate percentages
+
+income_only<-subset(fleet_io_cost_proportions, select = c(FLEET, PROPRIETARY_INCOME))
+write.table(income_only, "clipboard", sep = "\t", row.names = FALSE)
 ```
