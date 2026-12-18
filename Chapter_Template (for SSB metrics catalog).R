@@ -18,7 +18,7 @@ Revenue distributions are updated every 1-2 years.
 Greg Ardini (Gregory.ardini@noaa.gov)
 
 ### Data Outputs/Outlets
-https://github.com/Ardini-NOAA/READ-SSB-Input_Output_Modeling.git
+https://github.com/NEFSC/READ-SSB-Input_Output_Modeling.git
 
 ## List of Metrics
 
@@ -51,7 +51,7 @@ The software is used to estimate various impact metrics from the NEFSC produced 
 * IMPLAN (license required) is used to run the Input-Output Model
 
 ### Code
-Metric Creation Code File Location: https://github.com/Ardini-NOAA/READ-SSB-Input_Output_Modeling/
+Metric Creation Code File Location: https://github.com/NEFSC/READ-SSB-Input_Output_Modeling/
 Read Me file (file to run code): N/A
 Website Production Code Location:N/A
 Read Me file (file to run code): N/A
